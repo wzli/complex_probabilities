@@ -19,6 +19,15 @@ struct Args {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
+    if args.nth_root <= 0 || args.cycles < 0 {
+        return Err("nth_root must be > 0 and cycles must be >= 0".into());
+    }
+    let steps = args
+        .nth_root
+        .checked_mul(args.cycles)
+        .and_then(|v| v.checked_add(1))
+        .ok_or("nth_root * cycles overflows i32")?;
+
     let m = na::Matrix2::new(
         args.a_self_transition,
         1. - args.b_self_transition,
@@ -30,8 +39,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let d = na::Vector2::new(1., args.a_self_transition + args.b_self_transition - 1.);
     println!("Eigenvalues {d}");
 
-    let e01 = (d[0] - m[(0, 0)]) / m[(0, 1)];
-    let e0 = na::Vector2::new(1., e01).unscale(1. + e01);
+    let e0_raw = na::Vector2::new(m[(0, 1)], m[(1, 0)]);
+    let sum = e0_raw[0] + e0_raw[1];
+    let e0 = if sum == 0. {
+        na::Vector2::new(1., 0.)
+    } else {
+        e0_raw.unscale(sum)
+    };
     // second eigen vector is always [1, -1]
     let e1 = na::Vector2::new(1., -1.);
     println!("Eigenvectors {e0} {e1}");
@@ -46,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let p_init: na::Vector2<na::Complex<f64>> = na::convert(p_init);
     // compute probability state trajectory
     let mut traj = Vec::new();
-    for k in 0..(args.nth_root * args.cycles + 1) {
+    for k in 0..steps {
         // compute the diagonal matrix to the power of k
         let theta = if d[1] < 0. {
             (k as f64) * std::f64::consts::PI / (args.nth_root as f64)
@@ -66,6 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         traj.push(p);
     }
 
+    let z_bound = traj.iter().map(|p| p.2.abs()).fold(0.2_f64, f64::max);
+
     // create chart
     let root = SVGBackend::new("plot.svg", (800, 600)).into_drawing_area();
     root.fill(&WHITE)?;
@@ -74,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .margin(10)
         .x_label_area_size(30)
         .y_label_area_size(30)
-        .build_cartesian_3d(0.0..1.0, 0.0..1.0, -0.2..0.2)?;
+        .build_cartesian_3d(0.0..1.0, 0.0..1.0, -z_bound..z_bound)?;
 
     chart.configure_axes().draw()?;
 
